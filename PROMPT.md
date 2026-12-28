@@ -1,10 +1,10 @@
-# Projekt: REP365 – Last Man Standing
+# Projekt: OneMore – Last Man Standing
 
-Entwickle eine vollständig funktionsfähige, moderne und responsive Web-App namens **REP365**.
+Entwickle eine vollständig funktionsfähige, moderne und responsive Web-App namens **OneMore**.
 
 ## 1. Grundidee
 
-REP365 ist eine globale Fitness-Challenge, bei der alle Teilnehmer gemeinsam am 1. Januar starten.
+OneMore ist eine globale Fitness-Challenge, bei der alle Teilnehmer gemeinsam am 1. Januar starten.
 
 Die Regel ist einfach:
 
@@ -397,7 +397,7 @@ Es soll übersichtlich, minimalistisch und gleichzeitig motivierend sein.
 
 ### Beispiel für einen aktiven Nutzer
 
-REP365
+OneMore
 
 DAY 028
 
@@ -804,6 +804,6 @@ Baue zuerst ein zuverlässiges Challenge- und Account-System und integriere ansc
 
 **Das Endprodukt soll eine echte, nutzbare Web-App sein, die eine komplette Jahres-Challenge mit Freunden ermöglicht.**
 
-# REP365
+# OneMore
 
 **365 DAYS. ONE MORE EVERY DAY. NO SECOND CHANCES.**
