@@ -12,9 +12,10 @@ Die Regel ist einfach:
 
 Das Ziel ist nicht, möglichst viele Wiederholungen zu sammeln oder einen persönlichen Rekord aufzustellen. Das Ziel ist, ein vollständiges Jahr durchzuhalten.
 
-Am Ende eines normalen Jahres müssen insgesamt 66.795 Push-ups absolviert worden sein.
+Am Ende eines normalen Jahres müssen insgesamt **66.795 Push-ups** absolviert worden sein.
 
 Es handelt sich um einen Last-Man-Standing-Wettbewerb:
+
 - Alle Teilnehmer starten gemeinsam.
 - Jeder muss sein tägliches Ziel rechtzeitig erreichen.
 - Wer die Deadline verpasst, scheidet aus.
@@ -24,9 +25,7 @@ Es handelt sich um einen Last-Man-Standing-Wettbewerb:
 
 Die App soll das Gefühl vermitteln, Teil einer gemeinsamen Herausforderung zu sein, bei der jeder Tag zählt.
 
----
-
-# 2. Challenge-Regeln und Tagesziele
+## 2. Challenge-Regeln und Tagesziele
 
 Die Challenge beginnt am 1. Januar um 00:00 Uhr UTC+01:00.
 
@@ -46,8 +45,7 @@ Das Tagesziel steigt jeden Tag um genau eine Wiederholung.
 | 30. September | 273 |
 | 31. Dezember | 365 |
 
-Wichtig:
-- Das Ziel wird anhand des Challenge-Tages berechnet, nicht anhand der Anzahl bereits abgeschlossener Trainingseinheiten.
+- Das Ziel wird anhand des Challenge-Tages berechnet.
 - Jeder Teilnehmer hat dasselbe Tagesziel.
 - Ein Nutzer kann sein Ziel nicht reduzieren.
 - Bereits verpasste Tage können niemals nachgeholt werden.
@@ -64,21 +62,15 @@ Die Gesamtzahl beträgt dann 67.161 Push-ups.
 
 Das Ziel wird dynamisch anhand des jeweiligen Kalenderjahres berechnet.
 
----
-
-# 3. Zeitzone und Deadlines
-
-Eine der wichtigsten technischen Anforderungen ist eine absolut einheitliche Zeitberechnung.
+## 3. Zeitzone und Deadlines
 
 Verwende für die gesamte Challenge eine feste Zeitzone:
 
 **UTC+01:00 – ohne Sommerzeitumstellung.**
 
-Verwende dafür beispielsweise `Etc/GMT-1`. Beachte, dass die POSIX-Vorzeichenkonvention bei dieser Zeitzone umgekehrt ist.
+Verwende dafür beispielsweise `Etc/GMT-1`. Beachte die umgekehrte POSIX-Vorzeichenkonvention.
 
-Das bedeutet:
-
-- Ein Challenge-Tag beginnt um 00:00:00 UTC+01:00.
+- Jeder Challenge-Tag beginnt um 00:00:00 UTC+01:00.
 - Die Deadline liegt bei 00:00:00 UTC+01:00 am darauffolgenden Tag.
 - Bis unmittelbar vor der Deadline muss das vollständige Tagesziel erreicht sein.
 - Um Mitternacht beginnt automatisch der nächste Challenge-Tag.
@@ -88,9 +80,7 @@ Verwende niemals die lokale Gerätezeit des Nutzers als verbindliche Zeitquelle.
 
 Die Deadline und der Ausscheidungsstatus müssen serverseitig anhand einer vertrauenswürdigen Zeitquelle berechnet werden.
 
----
-
-# 4. Live-Countdown
+## 4. Live-Countdown
 
 Der Countdown ist eines der zentralen Elemente der Anwendung.
 
@@ -100,25 +90,19 @@ Beispiel:
 
 **TIME REMAINING**
 
-<Große digitale Zeitanzeige>
-
 04 : 32 : 18
 
 Noch 4 Stunden, 32 Minuten und 18 Sekunden.
 
-Der Countdown zeigt:
-- Stunden
-- Minuten
-- Sekunden
+Der Countdown zeigt Stunden, Minuten und Sekunden.
 
-Weitere Anforderungen:
 - Aktualisierung mindestens einmal pro Sekunde.
 - Synchronisierung mit der Serverzeit.
 - Kein Vertrauen auf die lokale Systemuhr.
 - Bei Verbindungsverlust soll der Countdown anhand der letzten bekannten Serverzeit weiterlaufen.
 - Nach Ablauf der Deadline wird automatisch der nächste Challenge-Tag aktiviert beziehungsweise der Nutzer ausgeschieden, sofern das Ziel nicht erreicht wurde.
 
-Wenn der Nutzer sein Tagesziel bereits geschafft hat, verändert sich der Countdown-Bereich:
+Wenn der Nutzer sein Tagesziel bereits geschafft hat:
 
 **DAY COMPLETED**
 
@@ -128,9 +112,7 @@ Noch 04:32:18 bis zum nächsten Tag.
 
 Zeige zusätzlich, wie viele Wiederholungen am nächsten Tag erforderlich sein werden.
 
----
-
-# 5. Kamera-Tracking und Push-up-Erkennung
+## 5. Kamera-Tracking und Push-up-Erkennung
 
 Die Push-ups müssen mithilfe der Gerätekamera automatisch erkannt und gezählt werden.
 
@@ -146,10 +128,7 @@ Verwende:
 
 Die Kameraaufnahmen dürfen nicht gespeichert oder an einen Server übertragen werden.
 
-Unterstütze:
-- Smartphonekameras.
-- Desktop-Webcams.
-- Front- und Rückkamera, sofern verfügbar.
+Unterstütze Smartphonekameras sowie Desktop-Webcams und Front- und Rückkameras, sofern verfügbar.
 
 ### Push-up-Erkennungslogik
 
@@ -172,20 +151,15 @@ Eine gültige Wiederholung besteht aus zwei Phasen:
 
 Erst nach einer vollständig erkannten DOWN-UP-Bewegung wird eine Wiederholung gezählt.
 
-Verhindere:
-- Doppelte Zählungen.
-- Halb ausgeführte Wiederholungen.
-- Unplausible Bewegungen.
-- Zählungen bei fehlender oder unzureichend erkennbarer Pose.
+Verhindere doppelte Zählungen, halbe Wiederholungen, unplausible Bewegungen und Zählungen bei fehlender Pose.
 
 ### Kalibrierung
 
 Vor dem ersten Training muss eine kurze Kalibrierung erfolgen.
 
-Die App erklärt:
 1. Kamera richtig positionieren.
 2. Seitlich oder schräg seitlich vor der Kamera positionieren.
-3. Vollständigen Körper beziehungsweise mindestens den relevanten Oberkörperbereich sichtbar machen.
+3. Relevanten Körperbereich sichtbar machen.
 4. Eine Testbewegung durchführen.
 5. Erkennung überprüfen.
 
@@ -205,19 +179,14 @@ Während des Trainings:
 - Tagesziel.
 - Fortschrittsbalken.
 - Verbleibende Wiederholungen.
-- Pause-Funktion.
-- Abbrechen-Funktion.
+- Pause- und Abbrechen-Funktion.
 - Optionaler Ton bei jeder erkannten Wiederholung.
 
 Wenn das Tagesziel erreicht wurde, erscheint eine deutliche Erfolgsanimation.
 
----
-
-# 6. Accounts und Registrierung
+## 6. Accounts und Registrierung
 
 Jeder Nutzer erhält einen eigenen Account.
-
-Die Registrierung soll unkompliziert sein.
 
 ### Registrierung
 
@@ -229,7 +198,7 @@ Der Nutzer kann:
 Beispiele:
 - @kilian
 - @maxpower
-- @repmaster
+- @onemore
 
 Anforderungen:
 - Jeder @-Tag muss global eindeutig sein.
@@ -251,9 +220,7 @@ Speichere keine Passwörter oder sensiblen Authentifizierungsdaten unverschlüss
 
 Verwende sichere Cookies oder eine vergleichbare Session-Verwaltung.
 
----
-
-# 7. Account-Wiederherstellung durch persönlichen OTP
+## 7. Account-Wiederherstellung durch persönlichen OTP
 
 Bei der Registrierung wird für jeden Account ein individueller Recovery-Code generiert.
 
@@ -284,8 +251,6 @@ Auf der Login-Seite gibt es eine Option:
 4. Eine neue sichere Browsersitzung wird erstellt.
 5. Der Nutzer wird in seinem ursprünglichen Account angemeldet.
 
-Wichtig:
-
 Dieser Code ist ausdrücklich kein klassischer Einmal-OTP, sondern ein dauerhaft gültiger Account-Recovery-Key.
 
 Speichere serverseitig ausschließlich einen sicheren Hash des Recovery-Codes.
@@ -296,9 +261,7 @@ Behandle den Recovery-Code wie ein Passwort. Ergänze Schutzmaßnahmen gegen Bru
 
 Ein verlorener Recovery-Code kann nicht einfach neu angezeigt werden.
 
----
-
-# 8. Freunde und soziale Funktionen
+## 8. Freunde und soziale Funktionen
 
 Die Challenge soll gemeinsam mit Freunden absolviert werden können.
 
@@ -331,11 +294,7 @@ Zeige eine Übersicht mit:
 - Freunden, die ihr heutiges Ziel bereits erreicht haben.
 - Freunden, die noch trainieren müssen.
 
-Die soziale Komponente soll motivieren, aber keinen unfairen Wettbewerb erzeugen.
-
----
-
-# 9. Last-Man-Standing-System
+## 9. Last-Man-Standing-System
 
 Dies ist das zentrale Wettbewerbssystem.
 
@@ -377,9 +336,7 @@ Wenn mehrere Teilnehmer durchhalten, gibt es mehrere Gewinner.
 
 Es gibt keine künstliche Entscheidung zwischen mehreren Gewinnern.
 
----
-
-# 10. Dashboard
+## 10. Dashboard
 
 Das Dashboard ist die wichtigste Seite der Anwendung.
 
@@ -403,7 +360,7 @@ DAY 028
 
 28 PUSH-UPS
 
-<Großer kreisförmiger Fortschrittsindikator>
+Großer kreisförmiger Fortschrittsindikator.
 
 18 / 28 COMPLETED
 
@@ -413,7 +370,7 @@ TIME REMAINING
 
 04 : 32 : 18
 
-<START TRAINING>
+[START TRAINING]
 
 12 DAY STREAK
 
@@ -447,9 +404,7 @@ Total push-ups: 378
 
 Du kannst weiterhin die Challenge verfolgen, bist aber ausgeschieden.
 
----
-
-# 11. Profile und Statistiken
+## 11. Profile und Statistiken
 
 Jeder Nutzer erhält eine eigene Profilseite.
 
@@ -485,9 +440,7 @@ Farbliche Kennzeichnung:
 - Erfolgreich absolvierte Challenge-Tage.
 - Fortschrittsdiagramm über das Jahr.
 
----
-
-# 12. Globale Challenge-Übersicht
+## 12. Globale Challenge-Übersicht
 
 Erstelle eine eigene Seite, auf der alle Teilnehmer der aktuellen Challenge sichtbar sind.
 
@@ -498,8 +451,6 @@ Zeige:
 - Anzahl bereits erfolgreicher Tage.
 - Aktuell längste Streak.
 - Verteilung der ausgeschiedenen Teilnehmer nach Challenge-Tag.
-
-Die Übersicht soll den Fortschritt der gesamten Community visualisieren.
 
 ### Teilnehmerliste
 
@@ -514,11 +465,9 @@ Sortierung:
 - Aktuelle Streak.
 - Gesamtzahl Push-ups.
 
-Wichtig: Ein ausgeschiedener Teilnehmer darf niemals vor einem aktiven Teilnehmer als erfolgreicher dargestellt werden.
+Ein ausgeschiedener Teilnehmer darf niemals vor einem aktiven Teilnehmer als erfolgreicher dargestellt werden.
 
----
-
-# 13. Design und User Experience
+## 13. Design und User Experience
 
 Das Design soll hochwertig, minimalistisch und modern wirken.
 
@@ -558,9 +507,7 @@ Vier Hauptbereiche:
 
 Die Navigation muss auf Smartphones und Desktopgeräten gleichermaßen gut funktionieren.
 
----
-
-# 14. Technische Architektur
+## 14. Technische Architektur
 
 Verwende einen modernen und wartbaren Tech-Stack.
 
@@ -643,9 +590,7 @@ Erstelle mindestens folgende Tabellen:
 - Verwende serverseitige Zeitstempel.
 - Alle relevanten Änderungen müssen nachvollziehbar sein.
 
----
-
-# 15. Trainingsdaten und Manipulationsschutz
+## 15. Trainingsdaten und Manipulationsschutz
 
 Da die Challenge auf Fairness basiert, müssen die Trainingsdaten zuverlässig sein.
 
@@ -663,9 +608,7 @@ Berücksichtige, dass reine Browser-Pose-Erkennung nicht vollständig manipulati
 
 Versprich keine absolute Manipulationssicherheit.
 
----
-
-# 16. Sonderfälle
+## 16. Sonderfälle
 
 Berücksichtige folgende Situationen:
 
@@ -689,11 +632,9 @@ Während eines Trainings darf ein kurzfristiger Verbindungsverlust nicht automat
 
 Speichere vorläufige Trainingsdaten lokal zwischen und synchronisiere sie später.
 
-Wichtig: Eine Offline-Session darf nur dann anerkannt werden, wenn ihr tatsächlicher Abschlusszeitpunkt zuverlässig innerhalb der Deadline nachgewiesen werden kann. Vertraue dafür nicht einfach auf einen manipulierbaren lokalen Zeitstempel.
+Eine Offline-Session darf nur dann anerkannt werden, wenn ihr tatsächlicher Abschlusszeitpunkt zuverlässig innerhalb der Deadline nachgewiesen werden kann. Vertraue dafür nicht einfach auf einen manipulierbaren lokalen Zeitstempel.
 
----
-
-# 17. PWA und mobile Nutzung
+## 17. PWA und mobile Nutzung
 
 Die App soll als Progressive Web App installierbar sein.
 
@@ -716,13 +657,11 @@ Optional sollen Nutzer Erinnerungen erhalten:
 
 Die Benachrichtigungen dürfen nicht aufdringlich sein.
 
----
-
-# 18. Entwicklungsphasen
+## 18. Entwicklungsphasen
 
 Arbeite strukturiert und priorisiere die Funktionalität.
 
-### Phase 1 – Fundament
+**Phase 1 – Fundament**
 - Projektstruktur.
 - Designsystem.
 - Backend.
@@ -731,7 +670,7 @@ Arbeite strukturiert und priorisiere die Funktionalität.
 - @-Tags.
 - Recovery-System.
 
-### Phase 2 – Challenge-System
+**Phase 2 – Challenge-System**
 - Jahresbasierte Tagesziele.
 - Feste UTC+01:00-Zeitzone.
 - Countdown.
@@ -739,7 +678,7 @@ Arbeite strukturiert und priorisiere die Funktionalität.
 - Serverseitige Deadlines.
 - Ausscheidungsmechanik.
 
-### Phase 3 – Kamera
+**Phase 3 – Kamera**
 - Kamerazugriff.
 - MediaPipe-Integration.
 - Pose-Erkennung.
@@ -747,14 +686,14 @@ Arbeite strukturiert und priorisiere die Funktionalität.
 - Kalibrierung.
 - Trainingsoberfläche.
 
-### Phase 4 – Social
+**Phase 4 – Social**
 - Freundesystem.
 - Freundschaftsanfragen.
 - Profile.
 - Globale Teilnehmerübersicht.
 - Statistiken.
 
-### Phase 5 – Feinschliff
+**Phase 5 – Feinschliff**
 - Animationen.
 - PWA.
 - Push-Benachrichtigungen.
@@ -762,9 +701,7 @@ Arbeite strukturiert und priorisiere die Funktionalität.
 - Sicherheitstests.
 - Performance-Optimierung.
 
----
-
-# 19. Abnahmekriterien
+## 19. Abnahmekriterien
 
 Die Anwendung gilt erst als fertig, wenn folgende Funktionen tatsächlich getestet wurden:
 
@@ -786,9 +723,7 @@ Die Anwendung gilt erst als fertig, wenn folgende Funktionen tatsächlich getest
 
 Erstelle sinnvolle Tests für die Challenge-Logik. Insbesondere müssen Jahreswechsel, Schaltjahre, Mitternacht, Zeitzonen und Ausscheidungszeitpunkte getestet werden.
 
----
-
-# 20. Arbeitsauftrag
+## 20. Arbeitsauftrag
 
 Beginne mit einer kurzen technischen Planung und einer sinnvollen Projektstruktur.
 
@@ -802,7 +737,7 @@ Wenn eine Funktion technisch noch nicht vollständig implementiert werden kann, 
 
 Baue zuerst ein zuverlässiges Challenge- und Account-System und integriere anschließend die Kameraerkennung.
 
-**Das Endprodukt soll eine echte, nutzbare Web-App sein, die eine komplette Jahres-Challenge mit Freunden ermöglicht.**
+Das Endprodukt soll eine echte, nutzbare Web-App sein, die eine komplette Jahres-Challenge mit Freunden ermöglicht.
 
 # OneMore
 
