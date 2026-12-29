@@ -1,0 +1,20 @@
+services:
+  onemore:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: file:/app/data/onemore.db
+      APP_SECRET: ${APP_SECRET:?Create a .env file with APP_SECRET (at least 16 characters)}
+      CRON_SECRET: ${CRON_SECRET:-}
+      ONEMORE_ALLOWED_ORIGINS: ${ONEMORE_ALLOWED_ORIGINS:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:onemore@example.com}
+    volumes:
+      - onemore-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  onemore-data:

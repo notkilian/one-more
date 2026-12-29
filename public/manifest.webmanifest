@@ -1,0 +1,55 @@
+{
+  "name": "OneMore — Last Man Standing",
+  "short_name": "OneMore",
+  "description": "1 push-up on 1 January. 365 on 31 December. One more every day, no second chances.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#07090c",
+  "theme_color": "#07090c",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["fitness", "health", "sports", "social"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Train today",
+      "short_name": "Train",
+      "url": "/train",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Friends",
+      "short_name": "Friends",
+      "url": "/friends",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Challenge",
+      "short_name": "Challenge",
+      "url": "/challenge",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}
