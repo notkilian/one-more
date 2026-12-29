@@ -27,11 +27,14 @@ export default async function TrainPage() {
           <p className="score-label text-danger">Training locked</p>
           <h1 className="display-title mt-3 text-[clamp(2.8rem,7vw,4.8rem)]">You&apos;re out of the running.</h1>
           <p className="mx-auto mt-4 max-w-[46ch] text-[1.02rem] leading-relaxed text-[#c0c8d1]">
-            Eliminated accounts cannot submit challenge repetitions. You can still watch the field and come back for
-            the next challenge.
+            Eliminated accounts cannot submit challenge repetitions. You can still test the camera tracker in the test
+            area, watch the field and come back for the next challenge.
           </p>
           <div className="mt-7 flex flex-wrap justify-center gap-3">
-            <Link href="/challenge" className="btn btn-primary">
+            <Link href="/test" className="btn btn-primary">
+              Open test area
+            </Link>
+            <Link href="/challenge" className="btn btn-ghost">
               Watch the challenge
             </Link>
             <Link href="/dashboard" className="btn btn-ghost">
@@ -63,6 +66,9 @@ export default async function TrainPage() {
           <div className="mt-7 flex flex-wrap justify-center gap-3">
             <Link href="/dashboard" className="btn btn-primary">
               Back to home
+            </Link>
+            <Link href="/test" className="btn btn-ghost">
+              Test the tracker
             </Link>
             <Link href="/profile" className="btn btn-ghost">
               See your year

@@ -3,13 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import type { NormalizedLandmark, PoseLandmarker } from '@mediapipe/tasks-vision';
-import { ArrowLeftIcon, CameraIcon, CameraSwitchIcon, CheckIcon, LockIcon, PauseIcon, SoundOffIcon, SoundOnIcon, WifiOffIcon } from '@/components/Icons';
+import { ArrowLeftIcon, CameraIcon, CheckIcon, LockIcon, PauseIcon, WifiOffIcon } from '@/components/Icons';
 import { CountdownDisplay } from '@/components/Countdown';
-import { clearPoseOverlay, drawPoseOverlay } from '@/lib/client/poseOverlay';
+import {
+  CAMERA_SETUP_STEPS,
+  CameraStage,
+  PausedOverlay,
+  TrainerSteps,
+  cuePanelClass,
+  poseCheckSteps,
+} from '@/components/TrainerStage';
 import { postPendingSet, removePendingSet, upsertPendingSet, type PendingSet } from '@/lib/client/pending';
+import { STEP_INTO_FRAME_CUE, usePoseTracker, type RepDecision, type TrackerMode } from '@/lib/client/usePoseTracker';
 import { useServerClock } from '@/lib/client/useServerClock';
-import { PushupEngine, type CompletedRep, type Cue } from '@/lib/pushup';
+import type { CompletedRep } from '@/lib/pushup';
 import type { TrainingResultDTO, TrainingSessionDTO } from '@/lib/types';
 
 type Stage =
@@ -26,10 +33,7 @@ type Stage =
 
 type SubmitReason = 'target' | 'finish' | 'discard';
 
-interface Feedback {
-  cue: Cue;
-  angle: number | null;
-}
+const CALIBRATION_STEPS = poseCheckSteps('test');
 
 export interface TrainingArenaProps {
   userId: string;
@@ -43,31 +47,6 @@ export interface TrainingArenaProps {
   deadlineAt: number;
   initialCompleted: number;
   initialRemaining: number;
-}
-
-function describeCameraError(error: unknown): string {
-  const name = (error as { name?: string } | null)?.name ?? '';
-  if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'Camera access is blocked. Allow camera access for this page in your browser settings, then try again.';
-  }
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-    return 'No camera was found on this device. Connect a webcam or open OneMore on your phone.';
-  }
-  if (name === 'NotReadableError' || name === 'AbortError') {
-    return 'The camera is already in use by another app. Close that app and try again.';
-  }
-  return 'The camera could not be started. Check browser permissions and try again.';
-}
-
-function cameraConstraints(facing: 'environment' | 'user'): MediaStreamConstraints {
-  return {
-    audio: false,
-    video: {
-      facingMode: { ideal: facing },
-      width: { ideal: 1280 },
-      height: { ideal: 720 },
-    },
-  };
 }
 
 export function TrainingArena({
@@ -101,17 +80,6 @@ export function TrainingArena({
   const [calibrationSaving, setCalibrationSaving] = useState(false);
   const [calibrationError, setCalibrationError] = useState<string | null>(null);
 
-  const [cameraLive, setCameraLive] = useState(false);
-  const cameraLiveRef = useRef(false);
-  const [modelReady, setModelReady] = useState(false);
-  const [cameraBusy, setCameraBusy] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [cameraNotice, setCameraNotice] = useState<string | null>(null);
-  const [switching, setSwitching] = useState(false);
-  const [facing, setFacing] = useState<'environment' | 'user'>('environment');
-  const [mirror, setMirror] = useState(false);
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
-
   const [dayBase, setDayBase] = useState(initialCompleted);
   useEffect(() => {
     setDayBase(initialCompleted);
@@ -137,15 +105,6 @@ export function TrainingArena({
   const cancelDialogRef = useRef<HTMLDivElement | null>(null);
   const cancelReturnFocusRef = useRef<Element | null>(null);
 
-  const [soundOn, setSoundOn] = useState(true);
-  const soundRef = useRef(true);
-
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const detectorRef = useRef<PoseLandmarker | null>(null);
-  const engineRef = useRef<PushupEngine | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
   const submitSetRef = useRef<((reason: SubmitReason) => Promise<void>) | null>(null);
@@ -155,112 +114,75 @@ export function TrainingArena({
   const deadlinePassed = remainingMs === 0;
   const dailyCompleted = result ? result.progress.completed : session ? session.completed + reps : dayBase;
   const sessionRemaining = session ? Math.max(0, session.remaining - reps) : Math.max(0, target - dailyCompleted);
-  const liveFeedback = feedback ?? { cue: { code: 'WAITING_TOP', text: 'Step into frame', tone: 'neutral' } as Cue, angle: null };
 
-  // ---------- lifecycle ----------
-
-  const stopStream = useCallback(() => {
-    const stream = streamRef.current;
-    if (stream) {
-      for (const track of stream.getTracks()) track.stop();
-      streamRef.current = null;
-    }
-    const video = videoRef.current;
-    if (video) video.srcObject = null;
-    clearPoseOverlay(canvasRef.current);
-    cameraLiveRef.current = false;
-    if (mountedRef.current) setCameraLive(false);
-  }, []);
+  // ---------- camera + pose tracker ----------
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      const stream = streamRef.current;
-      if (stream) for (const track of stream.getTracks()) track.stop();
-      streamRef.current = null;
-      try {
-        detectorRef.current?.close();
-      } catch {
-        // already closed
-      }
-      detectorRef.current = null;
-      try {
-        void audioCtxRef.current?.close();
-      } catch {
-        // already closed
-      }
     };
   }, []);
 
-  // Re-attach the live stream if the <video> element remounts after a result screen.
-  useEffect(() => {
-    const video = videoRef.current;
-    const stream = streamRef.current;
-    if (video && stream && video.srcObject !== stream) {
-      video.srcObject = stream;
-      void video.play().catch(() => undefined);
-    }
-  }, [stage, cameraLive]);
+  const getTrackerMode = useCallback((): TrackerMode => {
+    const current = stageRef.current;
+    if (current === 'calibration-done') return 'overlay';
+    if (current === 'calibrate' || current === 'ready') return 'live';
+    if (current === 'training' && !pausedRef.current && !cancelOpenRef.current) return 'live';
+    return 'off';
+  }, []);
 
-  useEffect(() => {
-    try {
-      if (window.localStorage.getItem('onemore_sound') === '0') {
-        setSoundOn(false);
-        soundRef.current = false;
+  const handleRepDetected = useCallback(
+    (rep: CompletedRep | null): RepDecision => {
+      const currentStage = stageRef.current;
+      if (currentStage === 'calibrate') {
+        if (calibrationDetectedRef.current) return 'ignored';
+        calibrationDetectedRef.current = true;
+        setCalibrationError(null);
+        setStageSafe('calibration-done');
+        return 'counted';
       }
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const playTone = useCallback((freq: number, duration: number, volume = 0.05, delay = 0, type: OscillatorType = 'sine') => {
-    if (!soundRef.current) return;
-    try {
-      const AudioCtor =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtor) return;
-      if (!audioCtxRef.current) audioCtxRef.current = new AudioCtor();
-      const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') void ctx.resume();
-      const start = ctx.currentTime + delay;
-      const oscillator = ctx.createOscillator();
-      const gain = ctx.createGain();
-      oscillator.type = type;
-      oscillator.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(volume, start + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-      oscillator.connect(gain).connect(ctx.destination);
-      oscillator.start(start);
-      oscillator.stop(start + duration + 0.03);
-    } catch {
-      // Sound is optional; ignore audio device errors.
-    }
-  }, []);
-
-  const playRep = useCallback(() => playTone(880, 0.09, 0.05), [playTone]);
-  const playSuccess = useCallback(() => {
-    playTone(523.25, 0.16, 0.06, 0, 'triangle');
-    playTone(659.25, 0.16, 0.06, 0.13, 'triangle');
-    playTone(783.99, 0.2, 0.06, 0.26, 'triangle');
-    playTone(1046.5, 0.34, 0.07, 0.4, 'triangle');
-  }, [playTone]);
-
-  function toggleSound() {
-    setSoundOn((previous) => {
-      const next = !previous;
-      soundRef.current = next;
+      if (currentStage !== 'training') return 'ignored';
+      const activeSession = sessionRef.current;
+      if (!activeSession || submittingRef.current) return 'ignored';
+      if (repsRef.current >= activeSession.remaining) return 'ignored';
+      repsRef.current += 1;
+      durationsRef.current.push(rep?.durationMs ?? 1000);
+      setReps(repsRef.current);
       try {
-        window.localStorage.setItem('onemore_sound', next ? '1' : '0');
+        navigator.vibrate?.(25);
       } catch {
-        // ignore
+        // Vibration is optional.
       }
-      if (next) playTone(880, 0.05, 0.04);
-      return next;
-    });
-  }
+      if (repsRef.current >= activeSession.remaining) {
+        window.setTimeout(() => void submitSetRef.current?.('target'), 0);
+      }
+      return 'counted';
+    },
+    [setStageSafe],
+  );
+
+  const {
+    canvasRef,
+    setVideoRef,
+    cameraLive,
+    cameraBusy,
+    cameraError,
+    cameraNotice,
+    switching,
+    mirror,
+    soundOn,
+    feedback,
+    startCamera,
+    switchCamera,
+    stopCamera,
+    resetEngine,
+    playTone,
+    playSuccess,
+    toggleSound,
+  } = usePoseTracker({ getMode: getTrackerMode, onRep: handleRepDetected });
+
+  const liveFeedback = feedback ?? { cue: STEP_INTO_FRAME_CUE, angle: null };
 
   // ---------- session helpers ----------
 
@@ -278,8 +200,8 @@ export function TrainingArena({
     setSubmitError(null);
     setStartError(null);
     setPendingItem(null);
-    engineRef.current = new PushupEngine();
-  }, []);
+    resetEngine();
+  }, [resetEngine]);
 
   const handleSyncedResult = useCallback(
     (res: TrainingResultDTO, _item: PendingSet) => {
@@ -289,19 +211,18 @@ export function TrainingArena({
       if (!res.accepted) {
         if (res.outcome === 'CANCELLED') {
           resetSetLocal();
-          setFeedback(null);
           setStageSafe('ready');
           return;
         }
         if (res.outcome === 'EXPIRED' || res.outcome === 'ALREADY_COMPLETED' || res.user?.status !== 'ACTIVE') {
-          stopStream();
+          stopCamera();
         }
         setStageSafe('result');
         router.refresh();
         return;
       }
       if (res.progress.status === 'COMPLETED') {
-        stopStream();
+        stopCamera();
         setStageSafe('success');
         playSuccess();
         router.refresh();
@@ -311,7 +232,7 @@ export function TrainingArena({
       setStageSafe('result');
       router.refresh();
     },
-    [playSuccess, resetSetLocal, router, setStageSafe, stopStream],
+    [playSuccess, resetSetLocal, router, setStageSafe, stopCamera],
   );
 
   const handleSubmit = useCallback(
@@ -439,207 +360,22 @@ export function TrainingArena({
     router.refresh();
   }, [deadlinePassed, clock.fresh, deadline, stage, router]);
 
-  // ---------- rep handling ----------
-
-  const handleRepDetected = useCallback(
-    (rep: CompletedRep | null) => {
-      const currentStage = stageRef.current;
-      if (currentStage === 'calibrate') {
-        if (calibrationDetectedRef.current) return;
-        calibrationDetectedRef.current = true;
-        playRep();
-        setCalibrationError(null);
-        setStageSafe('calibration-done');
-        return;
-      }
-      if (currentStage !== 'training') return;
-      const activeSession = sessionRef.current;
-      if (!activeSession || submittingRef.current) return;
-      if (repsRef.current >= activeSession.remaining) return;
-      repsRef.current += 1;
-      durationsRef.current.push(rep?.durationMs ?? 1000);
-      setReps(repsRef.current);
-      playRep();
-      try {
-        navigator.vibrate?.(25);
-      } catch {
-        // Vibration is optional.
-      }
-      if (repsRef.current >= activeSession.remaining) {
-        window.setTimeout(() => void submitSetRef.current?.('target'), 0);
-      }
-    },
-    [playRep, setStageSafe],
-  );
-
-  // ---------- camera + pose model ----------
-
-  const loadDetector = useCallback(async () => {
-    if (detectorRef.current) {
-      setModelReady(true);
-      return;
-    }
-    const { FilesetResolver, PoseLandmarker } = await import('@mediapipe/tasks-vision');
-    const vision = await FilesetResolver.forVisionTasks('/wasm');
-    const makeOptions = (delegate: 'GPU' | 'CPU') => ({
-      baseOptions: { modelAssetPath: '/models/pose_landmarker_lite.task', delegate },
-      runningMode: 'VIDEO' as const,
-      numPoses: 1,
-      minPoseDetectionConfidence: 0.5,
-      minPosePresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
-    });
-    let detector: PoseLandmarker;
-    try {
-      detector = await PoseLandmarker.createFromOptions(vision, makeOptions('GPU'));
-    } catch {
-      detector = await PoseLandmarker.createFromOptions(vision, makeOptions('CPU'));
-    }
-    detectorRef.current = detector;
-    if (mountedRef.current) setModelReady(true);
-  }, []);
+  // ---------- camera ----------
 
   const enableCamera = useCallback(async () => {
     if (cameraBusy) return;
-    setCameraError(null);
-    setCameraNotice(null);
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError('This browser or connection cannot open a camera. Use HTTPS (or localhost) and a current browser.');
+    setStageSafe('starting');
+    const ok = await startCamera();
+    if (!mountedRef.current) return;
+    if (!ok) {
+      setStageSafe('setup');
       return;
     }
-    setCameraBusy(true);
-    setStageSafe('starting');
-    let pendingStream: MediaStream | null = null;
-    try {
-      pendingStream = await navigator.mediaDevices.getUserMedia(cameraConstraints(facing));
-      if (!mountedRef.current) {
-        pendingStream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      streamRef.current = pendingStream;
-      const video = videoRef.current;
-      if (video) {
-        video.srcObject = pendingStream;
-        void video.play().catch(() => undefined);
-      }
-      const track = pendingStream.getVideoTracks()[0];
-      const actual = track?.getSettings?.().facingMode;
-      setMirror(actual ? actual === 'user' : facing === 'user');
-      cameraLiveRef.current = true;
-      setCameraLive(true);
-
-      await loadDetector();
-      if (!mountedRef.current) return;
-
-      engineRef.current = new PushupEngine();
-      calibrationDetectedRef.current = false;
-      pausedRef.current = false;
-      setPaused(false);
-      setFeedback(null);
-      setStageSafe(calibratedRef.current ? 'ready' : 'calibrate');
-    } catch (error) {
-      if (pendingStream) {
-        pendingStream.getTracks().forEach((track) => track.stop());
-        if (streamRef.current === pendingStream) streamRef.current = null;
-      }
-      if (!mountedRef.current) return;
-      stopStream();
-      setCameraError(describeCameraError(error));
-      setStageSafe('setup');
-    } finally {
-      if (mountedRef.current) setCameraBusy(false);
-    }
-  }, [cameraBusy, facing, loadDetector, setStageSafe, stopStream]);
-
-  const switchCamera = useCallback(async () => {
-    if (switching || !cameraLiveRef.current) return;
-    const next = facing === 'user' ? 'environment' : 'user';
-    setSwitching(true);
-    setCameraNotice(null);
-    try {
-      const nextStream = await navigator.mediaDevices.getUserMedia(cameraConstraints(next));
-      if (!mountedRef.current) {
-        nextStream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      const previous = streamRef.current;
-      streamRef.current = nextStream;
-      const video = videoRef.current;
-      if (video) {
-        video.srcObject = nextStream;
-        void video.play().catch(() => undefined);
-      }
-      previous?.getTracks().forEach((track) => track.stop());
-      const track = nextStream.getVideoTracks()[0];
-      const actual = track?.getSettings?.().facingMode;
-      setMirror(actual ? actual === 'user' : next === 'user');
-      setFacing(next);
-      engineRef.current = new PushupEngine();
-      setFeedback(null);
-    } catch {
-      if (mountedRef.current) setCameraNotice('Could not switch camera. Check that the other camera is free and try again.');
-    } finally {
-      if (mountedRef.current) setSwitching(false);
-    }
-  }, [facing, switching]);
-
-  // Pose detection + overlay loop.
-  useEffect(() => {
-    if (!cameraLive || !modelReady) return;
-    let cancelled = false;
-    let raf = 0;
-    let lastVideoTime = -1;
-    let lastCueKey = '';
-    let lastUiAt = 0;
-
-    const loop = () => {
-      if (cancelled) return;
-      raf = window.requestAnimationFrame(loop);
-      const currentStage = stageRef.current;
-      const active =
-        currentStage === 'calibrate' ||
-        currentStage === 'calibration-done' ||
-        currentStage === 'ready' ||
-        (currentStage === 'training' && !pausedRef.current && !cancelOpenRef.current);
-      if (!active) return;
-
-      const video = videoRef.current;
-      const detector = detectorRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !detector || !canvas || video.readyState < 2) return;
-      if (video.currentTime === lastVideoTime) return;
-      lastVideoTime = video.currentTime;
-
-      const ts = performance.now();
-      let landmarks: NormalizedLandmark[] | null = null;
-      try {
-        const detection = detector.detectForVideo(video, ts);
-        landmarks = detection.landmarks?.[0] ?? null;
-      } catch {
-        return;
-      }
-      drawPoseOverlay(canvas, video, landmarks);
-
-      if (currentStage === 'calibration-done' || pausedRef.current || cancelOpenRef.current) return;
-      const engine = engineRef.current;
-      if (!engine) return;
-      const output = engine.process({ landmarks: landmarks ?? [], timestampMs: ts });
-      const rounded = output.elbowAngle == null ? null : Math.round(output.elbowAngle);
-      const cueKey = output.cue.code;
-      if (cueKey !== lastCueKey || ts - lastUiAt > 150) {
-        lastCueKey = cueKey;
-        lastUiAt = ts;
-        if (mountedRef.current) setFeedback({ cue: output.cue, angle: rounded });
-      }
-      if (output.repCounted) handleRepDetected(output.lastRep);
-    };
-
-    raf = window.requestAnimationFrame(loop);
-    return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(raf);
-    };
-  }, [cameraLive, modelReady, handleRepDetected]);
+    calibrationDetectedRef.current = false;
+    pausedRef.current = false;
+    setPaused(false);
+    setStageSafe(calibratedRef.current ? 'ready' : 'calibrate');
+  }, [cameraBusy, setStageSafe, startCamera]);
 
   // ---------- calibration / start / pause / cancel ----------
 
@@ -656,17 +392,16 @@ export function TrainingArena({
       }
       calibratedRef.current = true;
       calibrationDetectedRef.current = false;
-      engineRef.current = new PushupEngine();
       pausedRef.current = false;
       setPaused(false);
-      setFeedback(null);
+      resetEngine();
       setStageSafe('ready');
     } catch {
       setCalibrationError('Could not reach the server. Check your connection and try again.');
     } finally {
       if (mountedRef.current) setCalibrationSaving(false);
     }
-  }, [calibrationSaving, setStageSafe]);
+  }, [calibrationSaving, resetEngine, setStageSafe]);
 
   const startSet = useCallback(async () => {
     if (starting || submittingRef.current) return;
@@ -693,7 +428,6 @@ export function TrainingArena({
       repsRef.current = 0;
       durationsRef.current = [];
       setReps(0);
-      engineRef.current = new PushupEngine();
       calibrationDetectedRef.current = false;
       pausedRef.current = false;
       setPaused(false);
@@ -702,7 +436,7 @@ export function TrainingArena({
       setResult(null);
       setSubmitError(null);
       setPendingItem(null);
-      setFeedback(null);
+      resetEngine();
       setDayBase(sessionData.completed);
       setStageSafe('training');
       playTone(1040, 0.05, 0.02);
@@ -711,13 +445,16 @@ export function TrainingArena({
     } finally {
       if (mountedRef.current) setStarting(false);
     }
-  }, [deadlineAt, playTone, setStageSafe, starting]);
+  }, [deadlineAt, playTone, resetEngine, setStageSafe, starting]);
 
-  const changePaused = useCallback((value: boolean) => {
-    pausedRef.current = value;
-    setPaused(value);
-    if (!value) engineRef.current = new PushupEngine();
-  }, []);
+  const changePaused = useCallback(
+    (value: boolean) => {
+      pausedRef.current = value;
+      setPaused(value);
+      if (!value) resetEngine();
+    },
+    [resetEngine],
+  );
 
   const openCancel = useCallback(() => {
     cancelOpenRef.current = true;
@@ -771,16 +508,14 @@ export function TrainingArena({
   const startAnotherSet = useCallback(() => {
     resetSetLocal();
     setResult(null);
-    setFeedback(null);
     setPendingItem(null);
     setStarting(false);
-    engineRef.current = new PushupEngine();
     pausedRef.current = false;
     setPaused(false);
     cancelOpenRef.current = false;
     setCancelOpen(false);
-    setStageSafe(cameraLiveRef.current ? 'ready' : 'setup');
-  }, [resetSetLocal, setStageSafe]);
+    setStageSafe(cameraLive ? 'ready' : 'setup');
+  }, [cameraLive, resetSetLocal, setStageSafe]);
 
   // ---------- render: success ----------
 
@@ -904,16 +639,9 @@ export function TrainingArena({
 
   // ---------- render: arena ----------
 
-  const showCameraPlaceholder = !cameraLive;
-  const cueToneClass =
-    liveFeedback.cue.tone === 'good'
-      ? 'border-turf/40 bg-[#0b1a13]/90 text-[#a8f0c8]'
-      : liveFeedback.cue.tone === 'warn'
-        ? 'border-amber/40 bg-[#1b1408]/90 text-[#f5d79e]'
-        : 'border-white/15 bg-ink/85 text-chalk';
-  const cueDotClass =
-    liveFeedback.cue.tone === 'good' ? 'bg-turf' : liveFeedback.cue.tone === 'warn' ? 'bg-amber' : 'bg-cobalt';
+  const trackerToneClass = cuePanelClass(liveFeedback.cue.tone);
   const hideCue = paused || cancelOpen || stage === 'calibration-done' || stage === 'syncing' || stage === 'pending-sync';
+  const showCue = !hideCue && (stage === 'calibrate' || stage === 'ready' || stage === 'training');
 
   return (
     <div className="wrap pt-6 md:pt-9">
@@ -935,215 +663,121 @@ export function TrainingArena({
 
       <div className="mt-5 grid items-start gap-4 lg:grid-cols-12 lg:gap-5">
         {/* Camera stage */}
-        <section className="relative overflow-hidden rounded-[28px] border border-line bg-black lg:col-span-8" aria-label="Camera trainer">
-          <div className="relative aspect-[4/3] w-full sm:aspect-[16/10] lg:aspect-[4/3] xl:aspect-[16/10]">
-            <video
-              ref={videoRef}
-              className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${mirror ? '-scale-x-100' : ''} ${
-                cameraLive ? 'opacity-100' : 'opacity-0'
-              }`}
-              autoPlay
-              playsInline
-              muted
-              aria-hidden="true"
+        <CameraStage
+          ariaLabel="Camera trainer"
+          canvasRef={canvasRef}
+          setVideoRef={setVideoRef}
+          cameraLive={cameraLive}
+          mirror={mirror}
+          starting={stage === 'starting'}
+          cameraError={cameraError}
+          cameraNotice={cameraNotice}
+          switching={switching}
+          soundOn={soundOn}
+          onToggleSound={toggleSound}
+          onSwitchCamera={() => void switchCamera()}
+          switchDisabled={stage === 'syncing' || stage === 'pending-sync'}
+          badgeLabel={stage === 'calibrate' ? 'Calibration test' : 'On-device'}
+          badgeTone={stage === 'calibrate' ? 'amber-dot' : 'cobalt'}
+          tone="cobalt"
+          cue={showCue ? liveFeedback : null}
+        >
+          {paused && stage === 'training' && !cancelOpen ? (
+            <PausedOverlay
+              resumeLabel="Resume set"
+              endLabel="End set"
+              onResume={() => changePaused(false)}
+              onEnd={openCancel}
             />
-            <canvas
-              ref={canvasRef}
-              className={`pointer-events-none absolute inset-0 h-full w-full ${mirror ? '-scale-x-100' : ''}`}
-              aria-hidden="true"
-            />
+          ) : null}
 
-            {showCameraPlaceholder ? (
-              <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-                <span className="flex h-16 w-16 items-center justify-center rounded-2xl border border-line bg-panel text-cobalt">
-                  {stage === 'starting' ? <span className="spinner" aria-hidden="true" /> : <CameraIcon size={30} />}
+          {stage === 'calibration-done' ? (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-ink/75 p-4 backdrop-blur-sm">
+              <div className="w-full max-w-[430px] rounded-3xl border border-turf/35 bg-panel p-6 text-center">
+                <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-turf/15 text-turf">
+                  <CheckIcon size={26} strokeWidth={2.4} />
                 </span>
-                {stage === 'starting' ? (
-                  <>
-                    <p className="mt-5 font-display text-[1.9rem] font-bold uppercase leading-none tracking-[0.03em]">
-                      Warming up the camera
-                    </p>
-                    <p className="mt-2 max-w-[36ch] text-[0.9rem] text-muted">
-                      Allow camera access. The on-device pose model loads once, then counting stays local.
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p className="mt-5 font-display text-[2rem] font-bold uppercase leading-none tracking-[0.03em]">Camera off</p>
-                    <p className="mt-2 max-w-[34ch] text-[0.9rem] text-muted">
-                      Your feed is processed on this device and never saved or uploaded.
-                    </p>
-                    {cameraError ? (
-                      <div className="form-error mt-5 max-w-[460px] text-left" role="alert">
-                        {cameraError}
-                      </div>
-                    ) : null}
-                  </>
-                )}
+                <p className="mt-4 font-display text-[2.2rem] font-extrabold uppercase leading-none text-turf">
+                  Test rep detected
+                </p>
+                <p className="mt-3 text-[0.9rem] leading-relaxed text-[#b9c2cc]">
+                  That is a full-range repetition. The tracker sees your shoulder, elbow, wrist and hip. The test rep
+                  does not count toward today&apos;s target.
+                </p>
+                {calibrationError ? (
+                  <div className="form-error mt-4 text-left" role="alert">
+                    {calibrationError}
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => void continueAfterCalibration()}
+                  disabled={calibrationSaving}
+                  className="btn btn-primary btn-block mt-5"
+                >
+                  {calibrationSaving ? (
+                    <>
+                      <span className="spinner" aria-hidden="true" />
+                      Saving calibration…
+                    </>
+                  ) : (
+                    'Finish calibration'
+                  )}
+                </button>
               </div>
-            ) : null}
+            </div>
+          ) : null}
 
-            {cameraLive ? (
-              <>
-                <div className="absolute left-4 top-4 z-10 inline-flex items-center gap-2 rounded-full border border-white/15 bg-ink/75 px-3 py-1.5 font-display text-[0.86rem] font-semibold uppercase leading-none tracking-[0.09em] text-chalk backdrop-blur-md">
-                  <span className={`h-1.5 w-1.5 rounded-full ${stage === 'calibrate' ? 'bg-amber' : 'bg-cobalt'}`} aria-hidden="true" />
-                  {stage === 'calibrate' ? 'Calibration test' : 'On-device'}
-                </div>
+          {stage === 'syncing' ? (
+            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-ink/88 p-6 text-center backdrop-blur-sm">
+              <span className="spinner text-amber" aria-hidden="true" />
+              <p className="mt-4 font-display text-[2rem] font-bold uppercase leading-none tracking-[0.03em]">
+                Confirming your set
+              </p>
+              <p className="mt-2 max-w-[36ch] text-[0.9rem] text-muted">
+                Sending {repsRef.current} {repsRef.current === 1 ? 'rep' : 'reps'} to the server. Hold tight.
+              </p>
+            </div>
+          ) : null}
 
-                <div className="absolute right-4 top-4 z-10 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={toggleSound}
-                    aria-label={soundOn ? 'Turn rep sound off' : 'Turn rep sound on'}
-                    title={soundOn ? 'Sound on' : 'Sound off'}
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-ink/75 text-chalk backdrop-blur-md transition-colors hover:bg-ink"
-                  >
-                    {soundOn ? <SoundOnIcon size={18} /> : <SoundOffIcon size={18} />}
+          {stage === 'pending-sync' && pendingItem ? (
+            <div className="absolute inset-0 z-30 flex items-center justify-center bg-ink/92 p-4 text-center backdrop-blur-sm">
+              <div className="w-full max-w-[440px]">
+                <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber/15 text-amber">
+                  <WifiOffIcon size={24} />
+                </span>
+                <p className="mt-4 font-display text-[2.2rem] font-extrabold uppercase leading-none text-amber">
+                  Connection lost
+                </p>
+                <p className="mt-3 text-[0.94rem] leading-relaxed text-[#d4c6a6]">
+                  {pendingItem.reps > 0
+                    ? `${pendingItem.reps} ${pendingItem.reps === 1 ? 'rep is' : 'reps are'} saved on this device.`
+                    : 'Your discard is saved on this device.'}{' '}
+                  The server confirms them only if they arrive before the deadline. We keep trying automatically.
+                </p>
+                {pendingMessage ? <p className="mt-2 text-[0.82rem] text-muted">{pendingMessage}</p> : null}
+                <div className="mt-5 flex flex-wrap justify-center gap-3">
+                  <button type="button" onClick={() => void retryPending()} disabled={pendingBusy} className="btn btn-primary">
+                    {pendingBusy ? (
+                      <>
+                        <span className="spinner" aria-hidden="true" />
+                        Trying…
+                      </>
+                    ) : (
+                      'Try again now'
+                    )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void switchCamera()}
-                    disabled={switching || stage === 'syncing' || stage === 'pending-sync'}
-                    aria-label="Switch camera"
-                    title="Switch camera"
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-ink/75 text-chalk backdrop-blur-md transition-colors hover:bg-ink disabled:opacity-50"
-                  >
-                    {switching ? <span className="spinner" aria-hidden="true" /> : <CameraSwitchIcon size={18} />}
-                  </button>
+                  <Link href="/dashboard" className="btn btn-ghost">
+                    Back to home
+                  </Link>
                 </div>
-
-                {cameraNotice ? (
-                  <div className="absolute left-1/2 top-[70px] z-20 w-[min(92%,420px)] -translate-x-1/2 rounded-xl border border-amber/40 bg-[#1b1408]/95 px-3.5 py-2.5 text-center text-[0.82rem] text-[#f5d79e]">
-                    {cameraNotice}
-                  </div>
-                ) : null}
-
-                {!hideCue && (stage === 'calibrate' || stage === 'ready' || stage === 'training') ? (
-                  <div
-                    className={`absolute inset-x-4 bottom-4 z-10 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 backdrop-blur-md sm:inset-x-6 sm:bottom-5 sm:px-5 ${cueToneClass}`}
-                    aria-live="polite"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${cueDotClass}`} aria-hidden="true" />
-                      <p className="font-display text-[1.35rem] font-bold uppercase leading-tight tracking-[0.03em] sm:text-[1.7rem]">
-                        {liveFeedback.cue.text}
-                      </p>
-                    </div>
-                    {liveFeedback.angle != null ? (
-                      <span className="hidden shrink-0 font-display text-[1.15rem] font-semibold text-current/70 sm:inline" aria-hidden="true">
-                        {Math.round(liveFeedback.angle)}°
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {paused && stage === 'training' && !cancelOpen ? (
-                  <div className="absolute inset-0 z-20 flex items-center justify-center bg-ink/80 p-4 backdrop-blur-sm">
-                    <div className="text-center">
-                      <p className="font-display text-[clamp(3.6rem,8vw,5.2rem)] font-black uppercase leading-none">Paused</p>
-                      <p className="mt-2 text-[0.94rem] text-muted">The camera is not counting.</p>
-                      <div className="mt-5 flex flex-wrap justify-center gap-3">
-                        <button type="button" onClick={() => changePaused(false)} className="btn btn-primary">
-                          Resume set
-                        </button>
-                        <button type="button" onClick={openCancel} className="btn btn-ghost">
-                          End set
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-
-                {stage === 'calibration-done' ? (
-                  <div className="absolute inset-0 z-20 flex items-center justify-center bg-ink/75 p-4 backdrop-blur-sm">
-                    <div className="w-full max-w-[430px] rounded-3xl border border-turf/35 bg-panel p-6 text-center">
-                      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-turf/15 text-turf">
-                        <CheckIcon size={26} strokeWidth={2.4} />
-                      </span>
-                      <p className="mt-4 font-display text-[2.2rem] font-extrabold uppercase leading-none text-turf">
-                        Test rep detected
-                      </p>
-                      <p className="mt-3 text-[0.9rem] leading-relaxed text-[#b9c2cc]">
-                        That is a full-range repetition. The tracker sees your shoulder, elbow, wrist and hip. The test rep
-                        does not count toward today&apos;s target.
-                      </p>
-                      {calibrationError ? (
-                        <div className="form-error mt-4 text-left" role="alert">
-                          {calibrationError}
-                        </div>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={() => void continueAfterCalibration()}
-                        disabled={calibrationSaving}
-                        className="btn btn-primary btn-block mt-5"
-                      >
-                        {calibrationSaving ? (
-                          <>
-                            <span className="spinner" aria-hidden="true" />
-                            Saving calibration…
-                          </>
-                        ) : (
-                          'Finish calibration'
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-
-                {stage === 'syncing' ? (
-                  <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-ink/88 p-6 text-center backdrop-blur-sm">
-                    <span className="spinner text-amber" aria-hidden="true" />
-                    <p className="mt-4 font-display text-[2rem] font-bold uppercase leading-none tracking-[0.03em]">
-                      Confirming your set
-                    </p>
-                    <p className="mt-2 max-w-[36ch] text-[0.9rem] text-muted">
-                      Sending {repsRef.current} {repsRef.current === 1 ? 'rep' : 'reps'} to the server. Hold tight.
-                    </p>
-                  </div>
-                ) : null}
-
-                {stage === 'pending-sync' && pendingItem ? (
-                  <div className="absolute inset-0 z-30 flex items-center justify-center bg-ink/92 p-4 text-center backdrop-blur-sm">
-                    <div className="w-full max-w-[440px]">
-                      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber/15 text-amber">
-                        <WifiOffIcon size={24} />
-                      </span>
-                      <p className="mt-4 font-display text-[2.2rem] font-extrabold uppercase leading-none text-amber">
-                        Connection lost
-                      </p>
-                      <p className="mt-3 text-[0.94rem] leading-relaxed text-[#d4c6a6]">
-                        {pendingItem.reps > 0
-                          ? `${pendingItem.reps} ${pendingItem.reps === 1 ? 'rep is' : 'reps are'} saved on this device.`
-                          : 'Your discard is saved on this device.'}{' '}
-                        The server confirms them only if they arrive before the deadline. We keep trying automatically.
-                      </p>
-                      {pendingMessage ? <p className="mt-2 text-[0.82rem] text-muted">{pendingMessage}</p> : null}
-                      <div className="mt-5 flex flex-wrap justify-center gap-3">
-                        <button type="button" onClick={() => void retryPending()} disabled={pendingBusy} className="btn btn-primary">
-                          {pendingBusy ? (
-                            <>
-                              <span className="spinner" aria-hidden="true" />
-                              Trying…
-                            </>
-                          ) : (
-                            'Try again now'
-                          )}
-                        </button>
-                        <Link href="/dashboard" className="btn btn-ghost">
-                          Back to home
-                        </Link>
-                      </div>
-                      <p className="mt-3 text-[0.78rem] text-muted">
-                        The saved set stays on this device until it is confirmed or the deadline rejects it.
-                      </p>
-                    </div>
-                  </div>
-                ) : null}
-              </>
-            ) : null}
-          </div>
-        </section>
+                <p className="mt-3 text-[0.78rem] text-muted">
+                  The saved set stays on this device until it is confirmed or the deadline rejects it.
+                </p>
+              </div>
+            </div>
+          ) : null}
+        </CameraStage>
 
         {/* Side rail */}
         <aside className="stage flex flex-col justify-between lg:col-span-4">
@@ -1152,20 +786,7 @@ export function TrainingArena({
               <div>
                 <p className="score-label">Camera setup</p>
                 <h2 className="display-title mt-3 text-[2.3rem]">See the whole rep.</h2>
-                <ol className="mt-5 space-y-3.5 text-[0.92rem] leading-relaxed text-[#c0c8d1]">
-                  <li className="flex gap-3">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line-strong font-display text-[0.9rem] font-bold text-chalk">1</span>
-                    Place your phone or laptop to the side, two to three steps away.
-                  </li>
-                  <li className="flex gap-3">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line-strong font-display text-[0.9rem] font-bold text-chalk">2</span>
-                    Get shoulder, elbow, wrist and hip in frame from the side or at an angle.
-                  </li>
-                  <li className="flex gap-3">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line-strong font-display text-[0.9rem] font-bold text-chalk">3</span>
-                    Keep your body in a straight line with hands under your shoulders.
-                  </li>
-                </ol>
+                <TrainerSteps steps={CAMERA_SETUP_STEPS} />
               </div>
               <div className="mt-7">
                 <button type="button" onClick={() => void enableCamera()} disabled={cameraBusy || stage === 'starting'} className="btn btn-primary btn-lg btn-block">
@@ -1201,20 +822,7 @@ export function TrainingArena({
                 <h2 className="display-title mt-3 text-[2.3rem]">
                   {stage === 'calibration-done' ? 'Test rep detected.' : 'Show one clean rep.'}
                 </h2>
-                <ol className="mt-5 space-y-3.5 text-[0.92rem] leading-relaxed text-[#c0c8d1]">
-                  <li className="flex gap-3">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line-strong font-display text-[0.9rem] font-bold text-chalk">1</span>
-                    Position yourself side-on, two to three steps from the camera.
-                  </li>
-                  <li className="flex gap-3">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line-strong font-display text-[0.9rem] font-bold text-chalk">2</span>
-                    Make sure shoulder, elbow, wrist and hip are visible.
-                  </li>
-                  <li className="flex gap-3">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line-strong font-display text-[0.9rem] font-bold text-chalk">3</span>
-                    Do one slow top → bottom → top movement. The test rep does not count.
-                  </li>
-                </ol>
+                <TrainerSteps steps={CALIBRATION_STEPS} />
                 <div className="mt-5 flex items-center gap-2.5 text-[0.86rem] text-muted">
                   {stage === 'calibrate' ? (
                     <>
@@ -1336,7 +944,7 @@ export function TrainingArena({
                   </div>
                 </div>
 
-                <div className={`mt-5 rounded-2xl border px-4 py-3.5 ${cueToneClass}`} aria-live="polite">
+                <div className={`mt-5 rounded-2xl border px-4 py-3.5 ${trackerToneClass}`} aria-live="polite">
                   <p className="score-label text-[0.8rem] text-current opacity-70">Tracker</p>
                   <p className="mt-1 font-display text-[1.5rem] font-bold uppercase leading-tight tracking-[0.03em]">
                     {liveFeedback.cue.text}
