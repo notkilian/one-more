@@ -38,13 +38,16 @@ export function EliminatedStage({ data }: { data: DashboardData }) {
               )}
             </p>
             <p className="mt-4 max-w-[50ch] text-[1.02rem] leading-relaxed text-[#c0c8d1]">
-              You can still follow the field, open profiles and watch the race to 31 December. Your next chance to
-              compete starts on 1 January {challenge.year + 1}.
+              You can still test the camera tracker, follow the field, open profiles and watch the race to 31 December.
+              Your next chance to compete starts on 1 January {challenge.year + 1}.
             </p>
 
             <div className="mt-8 flex flex-wrap gap-3">
               <Link href="/challenge" className="btn btn-primary">
                 Watch the challenge
+              </Link>
+              <Link href="/test" className="btn btn-ghost">
+                Open test area
               </Link>
               <Link href="/friends" className="btn btn-ghost">
                 Friends

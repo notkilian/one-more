@@ -8,6 +8,7 @@ The app is a mobile-first Next.js PWA. Camera push-up counting runs locally in t
 
 - **Daily dashboard** with target, completed reps, remaining reps, ring progress, live server-synced countdown, streak, active/eliminated counts, and separate states for `DAY COMPLETED` and `ELIMINATED`.
 - **Camera trainer** (`/train`): `getUserMedia`, Pose Landmarker (GPU with CPU fallback), skeleton overlay, on-screen cues, one-rep calibration, pause/end set controls, optional sound, camera switch, automatic submission at the target. Camera frames stay on the device.
+- **Test area** (`/test`): the same on-device camera counter and pose check as real training, open to every signed-in account, including eliminated and finished ones. Test runs stay local: nothing is sent to the server, saved, or added to challenge progress, stats or rank. Linked from the eliminated dashboard, the locked trainer and the completed-day trainer screen.
 - **Accounts**: display name, unique case-insensitive `@tag`, avatar builder, persistent HttpOnly session cookie (180 days), editable profile and tag. No passwords or emails.
 - **Recovery code**: 24-character code shown once at sign-up, stored only as an HMAC hash, valid permanently and on any number of devices. Failed attempts are logged and rate-limited per network; a lost code cannot be shown again.
 - **Friends**: search by `@tag`, send/accept/decline/cancel requests, remove friends, compare friends still training, friends who finished today and eliminated friends.
@@ -78,7 +79,7 @@ See `.env.example`.
 
 - Pose Landmarker (`lite` model) is bundled in `public/models/`; WASM runtime files are in `public/wasm/`. No camera data leaves the browser.
 - A repetition requires a full down/up cycle: elbow angle below the down threshold with a stable body line, then back above the up threshold. Half reps, bounces, rapid counts and lost poses do not count. Thresholds live in `src/lib/pushup.ts`.
-- Calibration requires one detected test rep on the device before the first set can start. The server records only that calibration happened.
+- Calibration requires one detected test rep on the device before the first set can start. The server records only that calibration happened. The test area (`/test`) runs the same pose check and counting loop on the device without calling training or calibration endpoints and without touching the pending queue, so test reps cannot enter the challenge.
 - After a set ends, the server checks session ownership, the deadline, and repetition count plus timing against server elapsed time (`src/lib/plausibility.ts`). Rejections are stored in the session metadata and audit log.
 - Browser pose estimation is **not cheat-proof**. A determined person can generate plausible motion or feed a video. The server-side plausibility checks, timing bounds and audit trail make casual manipulation visible, not impossible. This is stated in the UI as well.
 - If the connection drops during a set, recognized reps are queued in `localStorage` and retried. They are counted only if the submission reaches the server before the deadline. Local timestamps are not trusted; an expired session is rejected even if it was saved earlier on the device.
@@ -153,10 +154,10 @@ Vercel's filesystem is ephemeral, so the default SQLite file will not keep data 
 
 ```
 src/app/            pages and API routes (App Router)
-src/components/     UI components, including TrainingArena and profile charts
+src/components/     UI components, including TrainingArena, TestArena, shared camera stage components and profile charts
 src/lib/            pure challenge, push-up and plausibility logic
 src/lib/server/     database, auth, challenge service, friends, read models, push
-src/lib/client/     server-clock hook, offline pending queue, pose overlay
+src/lib/client/     pose tracker hook (camera, MediaPipe, counting), server-clock hook, offline pending queue, pose overlay
 public/             PWA manifest, service worker, offline page, icons, model, WASM
 tests/              Vitest suites for calendar logic, counter, plausibility, services
 ```
