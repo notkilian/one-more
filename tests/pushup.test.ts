@@ -37,6 +37,11 @@ function makeLandmarks(elbowAngleDeg: number, opts: { visibility?: number; wrist
   return landmarks;
 }
 
+/** Convert square (short-side) landmarks into normalised coordinates of a frame with the given aspect ratio. */
+function forAspect(landmarks: PoseLandmark[], aspect: number): PoseLandmark[] {
+  return landmarks.map((p) => (aspect >= 1 ? { ...p, x: p.x / aspect } : { ...p, y: p.y * aspect }));
+}
+
 function ramp(from: number, to: number, startMs: number, durationMs: number, stepMs = 40): PoseFrame[] {
   const frames: PoseFrame[] = [];
   const steps = Math.max(1, Math.round(durationMs / stepMs));
@@ -139,7 +144,7 @@ describe('push-up repetition counter', () => {
     expect(engine.repCount).toBe(1);
     expect(engine.lastCompletedRep).not.toBeNull();
     expect(engine.lastCompletedRep!.durationMs).toBeGreaterThanOrEqual(650);
-    expect(engine.lastCompletedRep!.depthAngle).toBeGreaterThanOrEqual(150);
+    expect(engine.lastCompletedRep!.depthAngle).toBeGreaterThanOrEqual(engine.config.upAngle);
   });
 
   it('does not count again while the user stays at the top', () => {
@@ -158,7 +163,8 @@ describe('push-up repetition counter', () => {
 
   it('ignores half repetitions that turn around before full depth', () => {
     const engine = new PushupEngine();
-    const frames = [...hold(170, 0, 160), ...ramp(170, 110, 200, 400), ...ramp(110, 170, 660, 400), ...hold(170, 1100, 300)];
+    // Turns around at 108°, just above the 105° down threshold.
+    const frames = [...hold(170, 0, 160), ...ramp(170, 108, 200, 400), ...ramp(108, 170, 660, 400), ...hold(170, 1100, 300)];
     let shallowSeen = false;
     for (const f of frames) {
       const out = engine.process(f);
@@ -243,5 +249,123 @@ describe('push-up repetition counter', () => {
     engine.reset();
     expect(engine.repCount).toBe(0);
     expect(engine.lastCompletedRep).toBeNull();
+  });
+
+  it('keeps a rep when a short framing glitch interrupts it', () => {
+    const engine = new PushupEngine();
+    // A valid rep with a 360 ms TOO_FAR phase while holding the bottom.
+    const glitch = hold(75, 720, 360).map((f) => ({
+      landmarks: f.landmarks.map((p) => ({
+        ...p,
+        x: 0.5 + (p.x - 0.5) * 0.3,
+        y: 0.5 + (p.y - 0.5) * 0.3,
+      })),
+      timestampMs: f.timestampMs,
+    }));
+    const frames = [
+      ...hold(170, 0, 160),
+      ...ramp(170, 75, 200, 400),
+      ...hold(75, 640, 60),
+      ...glitch,
+      ...hold(75, 1120, 120),
+      ...ramp(75, 170, 1280, 400),
+      ...hold(170, 1720, 200),
+    ];
+    const results = frames.map((f) => ({ f, out: engine.process(f) }));
+    expect(engine.repCount).toBe(1);
+    // The glitch is tolerated without replacing the movement cue at first.
+    expect(results.find((r) => r.f.timestampMs === 760)!.out.cue.code).toBe('BOTTOM');
+    // Once the problem persists, the corrective cue appears.
+    expect(results.find((r) => r.f.timestampMs === 1080)!.out.cue.code).toBe('TOO_FAR');
+  });
+
+  it('keeps a rep when one lost frame follows a longer framing glitch', () => {
+    const engine = new PushupEngine();
+    const far = hold(75, 720, 360).map((f) => ({
+      landmarks: f.landmarks.map((p) => ({
+        ...p,
+        x: 0.5 + (p.x - 0.5) * 0.3,
+        y: 0.5 + (p.y - 0.5) * 0.3,
+      })),
+      timestampMs: f.timestampMs,
+    }));
+    const frames = [
+      ...hold(170, 0, 160),
+      ...ramp(170, 75, 200, 400),
+      ...hold(75, 640, 60),
+      ...far,
+      { landmarks: [], timestampMs: 1120 },
+      ...hold(75, 1160, 100),
+      ...ramp(75, 170, 1280, 400),
+      ...hold(170, 1720, 200),
+    ];
+    frames.forEach((f) => engine.process(f));
+    expect(engine.repCount).toBe(1);
+  });
+
+  it('does not replace the movement cue for a single bad frame', () => {
+    const engine = new PushupEngine();
+    hold(170, 0, 200).forEach((f) => engine.process(f));
+    const far = {
+      landmarks: makeLandmarks(170).map((p) => ({
+        ...p,
+        x: 0.5 + (p.x - 0.5) * 0.3,
+        y: 0.5 + (p.y - 0.5) * 0.3,
+      })),
+      timestampMs: 240,
+    };
+    expect(engine.process(far).cue.code).toBe('TOP');
+    expect(engine.process({ ...far, timestampMs: 600 }).cue.code).toBe('TOO_FAR');
+  });
+
+  it('drops a rep after a long body problem', () => {
+    const engine = new PushupEngine();
+    const frames = [
+      ...hold(170, 0, 160),
+      ...ramp(170, 75, 200, 400),
+      ...hold(75, 640, 120),
+      ...hold(75, 760, 1200).map((f) => ({ ...f, landmarks: makeLandmarks(75, { tiltHip: true }) })),
+      ...ramp(75, 170, 2000, 400),
+      ...hold(170, 2440, 200),
+    ];
+    frames.forEach((f) => engine.process(f));
+    expect(engine.repCount).toBe(0);
+  });
+});
+
+describe('push-up pose analysis with camera aspect ratio', () => {
+  it('measures the same elbow angle in a wide frame as in a square one', () => {
+    const aspect = 16 / 9;
+    const square = makeLandmarks(120);
+    const wide = forAspect(square, aspect);
+    expect(analyzePose(wide, undefined, aspect).elbowAngle!).toBeCloseTo(analyzePose(square).elbowAngle!, 1);
+  });
+
+  it('handles a portrait frame', () => {
+    const aspect = 9 / 16;
+    const square = makeLandmarks(120);
+    const portrait = forAspect(square, aspect);
+    expect(analyzePose(portrait, undefined, aspect).elbowAngle!).toBeCloseTo(analyzePose(square).elbowAngle!, 1);
+
+    const engine = new PushupEngine();
+    repFrames(0)
+      .map((f) => ({ ...f, landmarks: forAspect(f.landmarks, aspect), aspectRatio: aspect }))
+      .forEach((f) => engine.process(f));
+    expect(engine.repCount).toBe(1);
+  });
+
+  it('counts a rep in a wide frame using the corrected elbow angle', () => {
+    const aspect = 16 / 9;
+    const engine = new PushupEngine();
+    const frames = repFrames(0).map((f) => ({ ...f, landmarks: forAspect(f.landmarks, aspect), aspectRatio: aspect }));
+    frames.forEach((f) => engine.process(f));
+    expect(engine.repCount).toBe(1);
+
+    // Without the aspect ratio the same landmarks read as a shallow bend.
+    const uncorrected = new PushupEngine();
+    repFrames(0)
+      .map((f) => ({ ...f, landmarks: forAspect(f.landmarks, aspect) }))
+      .forEach((f) => uncorrected.process(f));
+    expect(uncorrected.repCount).toBe(0);
   });
 });

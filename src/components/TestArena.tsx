@@ -12,11 +12,12 @@ import {
   poseCheckSteps,
 } from '@/components/TrainerStage';
 import { STEP_INTO_FRAME_CUE, usePoseTracker, type RepDecision, type TrackerMode } from '@/lib/client/usePoseTracker';
-import type { CompletedRep } from '@/lib/pushup';
+import { DEFAULT_PUSHUP_CONFIG, type CompletedRep } from '@/lib/pushup';
 
 type Stage = 'setup' | 'starting' | 'calibrate' | 'calibration-done' | 'ready' | 'testing' | 'finished';
 
 const POSE_CHECK_STEPS = poseCheckSteps('check');
+const REP_RULE_HINT = `Full reps only: elbow below ${DEFAULT_PUSHUP_CONFIG.downAngle}°, then above ${DEFAULT_PUSHUP_CONFIG.upAngle}° with a straight torso.`;
 
 /**
  * Test area: the real on-device camera counter and pose check, for any signed-in
@@ -338,8 +339,7 @@ export function TestArena({ calibrated }: { calibrated: boolean }) {
                 </button>
                 <p className="mt-3 flex items-start gap-2 text-[0.79rem] leading-relaxed text-muted">
                   <LockIcon size={15} className="mt-0.5 shrink-0 text-cobalt" />
-                  Full reps only: elbow below 95°, then above 150° with a straight torso. Test reps never reach the
-                  server.
+                  {REP_RULE_HINT} Test reps never reach the server.
                 </p>
               </div>
             </>
@@ -386,7 +386,7 @@ export function TestArena({ calibrated }: { calibrated: boolean }) {
                 </button>
                 <p className="mt-3 flex items-start gap-2 text-[0.78rem] leading-relaxed text-muted">
                   <LockIcon size={14} className="mt-0.5 shrink-0 text-cobalt" />
-                  Full reps only: elbow below 95°, then above 150° with a straight torso.
+                  {REP_RULE_HINT}
                 </p>
               </div>
             </>

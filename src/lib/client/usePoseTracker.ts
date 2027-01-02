@@ -379,7 +379,11 @@ export function usePoseTracker({
       if (mode !== 'live') return;
       const engine = engineRef.current;
       if (!engine) return;
-      const output = engine.process({ landmarks: landmarks ?? [], timestampMs: ts });
+      const output = engine.process({
+        landmarks: landmarks ?? [],
+        timestampMs: ts,
+        aspectRatio: video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : 1,
+      });
       const rounded = output.elbowAngle == null ? null : Math.round(output.elbowAngle);
       const cueKey = output.cue.code;
       if (cueKey !== lastCueKey || ts - lastUiAt > 150) {
