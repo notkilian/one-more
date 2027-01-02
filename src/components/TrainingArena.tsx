@@ -16,7 +16,7 @@ import {
 import { postPendingSet, removePendingSet, upsertPendingSet, type PendingSet } from '@/lib/client/pending';
 import { STEP_INTO_FRAME_CUE, usePoseTracker, type RepDecision, type TrackerMode } from '@/lib/client/usePoseTracker';
 import { useServerClock } from '@/lib/client/useServerClock';
-import type { CompletedRep } from '@/lib/pushup';
+import { DEFAULT_PUSHUP_CONFIG, type CompletedRep } from '@/lib/pushup';
 import type { TrainingResultDTO, TrainingSessionDTO } from '@/lib/types';
 
 type Stage =
@@ -34,6 +34,7 @@ type Stage =
 type SubmitReason = 'target' | 'finish' | 'discard';
 
 const CALIBRATION_STEPS = poseCheckSteps('test');
+const REP_RULE_HINT = `Full reps only: elbow below ${DEFAULT_PUSHUP_CONFIG.downAngle}°, then above ${DEFAULT_PUSHUP_CONFIG.upAngle}° with a straight torso.`;
 
 export interface TrainingArenaProps {
   userId: string;
@@ -975,7 +976,7 @@ export function TrainingArena({
                 </button>
                 <p className="mt-3 flex items-start gap-2 text-[0.78rem] leading-relaxed text-muted">
                   <LockIcon size={14} className="mt-0.5 shrink-0 text-cobalt" />
-                  Full reps only: elbow below 95°, then above 150° with a straight torso.
+                  {REP_RULE_HINT}
                 </p>
               </div>
             </>

@@ -5,6 +5,7 @@ import { Wordmark } from '@/components/Wordmark';
 import { YearStairs } from '@/components/YearStairs';
 import { CheckIcon, ShieldIcon } from '@/components/Icons';
 import { challengeAt, formatNumber, totalRepsForYear } from '@/lib/challenge';
+import { DEFAULT_PUSHUP_CONFIG } from '@/lib/pushup';
 import { getDb } from '@/lib/server/db';
 import { getSession } from '@/lib/server/http';
 import { getChallengeOverview } from '@/lib/server/read-models';
@@ -255,19 +256,21 @@ Every day closes at 00:00 UTC+01:00
                   <div className="bg-ink p-5 sm:p-6">
                     <p className="score-label text-[#9fb1ff]">Down</p>
                     <p className="mt-3 font-num text-[4.6rem] font-black leading-none text-chalk">
-                      &lt;95<span className="text-[2rem] text-muted">°</span>
+                      &lt;{DEFAULT_PUSHUP_CONFIG.downAngle}<span className="text-[2rem] text-muted">°</span>
                     </p>
                     <p className="mt-3 text-[0.9rem] leading-relaxed text-muted">
-                      The elbow angle drops below 95° and the bottom position is held long enough to count.
+                      The elbow angle drops below {DEFAULT_PUSHUP_CONFIG.downAngle}° and the bottom position is held long
+                      enough to count.
                     </p>
                   </div>
                   <div className="bg-ink p-5 sm:p-6">
                     <p className="score-label text-turf">Up</p>
                     <p className="mt-3 font-num text-[4.6rem] font-black leading-none text-chalk">
-                      &gt;150<span className="text-[2rem] text-muted">°</span>
+                      &gt;{DEFAULT_PUSHUP_CONFIG.upAngle}<span className="text-[2rem] text-muted">°</span>
                     </p>
                     <p className="mt-3 text-[0.9rem] leading-relaxed text-muted">
-                      The elbow extends past 150° again. Only then does one full repetition count.
+                      The elbow extends past {DEFAULT_PUSHUP_CONFIG.upAngle}° again. Only then does one full repetition
+                      count.
                     </p>
                   </div>
                 </div>

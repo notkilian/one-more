@@ -19,6 +19,8 @@ export interface PoseLandmark {
 export interface PoseFrame {
   landmarks: PoseLandmark[];
   timestampMs: number;
+  /** Video width / height. Angles are measured in square pixels when set. */
+  aspectRatio?: number;
 }
 
 export type Side = 'left' | 'right';
@@ -39,27 +41,34 @@ export interface PushupConfig {
   edgeMargin: number;
   releaseDelta: number;
   riseDelta: number;
-  invalidGraceMs: number;
+  /** A completely lost pose drops the current rep after this long. */
+  noPoseGraceMs: number;
+  /** A visible but badly framed or bent body is tolerated this long before a rep is dropped. */
+  badFrameGraceMs: number;
+  /** Corrective pose cues are shown only after the problem has persisted this long. */
+  statusCueDelayMs: number;
   repFlashMs: number;
 }
 
 export const DEFAULT_PUSHUP_CONFIG: PushupConfig = {
-  minVisibility: 0.55,
-  downAngle: 95,
-  upAngle: 150,
-  bottomHoldMs: 90,
+  minVisibility: 0.5,
+  downAngle: 105,
+  upAngle: 140,
+  bottomHoldMs: 60,
   topFrames: 2,
   minRepMs: 650,
   maxRepMs: 12_000,
-  maxTorsoTiltDeg: 55,
-  minHipAngle: 140,
-  minTorsoLen: 0.085,
+  maxTorsoTiltDeg: 60,
+  minHipAngle: 130,
+  minTorsoLen: 0.07,
   maxTorsoLen: 0.62,
-  minPoseSpan: 0.17,
-  edgeMargin: 0.012,
+  minPoseSpan: 0.13,
+  edgeMargin: 0.006,
   releaseDelta: 10,
-  riseDelta: 22,
-  invalidGraceMs: 200,
+  riseDelta: 20,
+  noPoseGraceMs: 200,
+  badFrameGraceMs: 800,
+  statusCueDelayMs: 350,
   repFlashMs: 800,
 };
 
@@ -176,8 +185,28 @@ function emptyAnalysis(status: AnalysisStatus, partial?: Partial<PoseAnalysis>):
  * Inspect one pose frame and decide whether a valid, well-framed push-up
  * position is visible.
  */
-export function analyzePose(landmarks: PoseLandmark[] | undefined | null, config = DEFAULT_PUSHUP_CONFIG): PoseAnalysis {
+export function analyzePose(
+  landmarks: PoseLandmark[] | undefined | null,
+  config = DEFAULT_PUSHUP_CONFIG,
+  aspectRatio = 1,
+): PoseAnalysis {
   if (!landmarks || landmarks.length < 29) return emptyAnalysis('NO_POSE');
+
+  // MediaPipe normalises x by frame width and y by frame height separately.
+  // Scale both axes to the shorter frame side so angles and lengths are
+  // measured in square pixels. Without this, the same arm bend reads
+  // differently on a 16:9 webcam, a 4:3 stream and a portrait phone camera.
+  const aspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 1;
+  const wide = aspect >= 1;
+  const scaleX = wide ? aspect : 1;
+  const scaleY = wide ? 1 : 1 / aspect;
+  const frameW = wide ? aspect : 1;
+  const frameH = wide ? 1 : 1 / aspect;
+  const at = (index: number): PoseLandmark | undefined => {
+    const p = landmarks[index];
+    if (!isFinitePoint(p)) return undefined;
+    return { x: p.x * scaleX, y: p.y * scaleY, z: p.z, visibility: p.visibility };
+  };
 
   const sides: Array<{ name: Side; ids: typeof LEFT }> = [
     { name: 'left', ids: LEFT },
@@ -195,17 +224,17 @@ export function analyzePose(landmarks: PoseLandmark[] | undefined | null, config
   } | null = null;
 
   for (const side of sides) {
-    const shoulder = landmarks[side.ids.shoulder];
-    const elbow = landmarks[side.ids.elbow];
-    const wrist = landmarks[side.ids.wrist];
-    const hip = landmarks[side.ids.hip];
-    if (!isFinitePoint(shoulder) || !isFinitePoint(elbow) || !isFinitePoint(wrist) || !isFinitePoint(hip)) {
+    const shoulder = at(side.ids.shoulder);
+    const elbow = at(side.ids.elbow);
+    const wrist = at(side.ids.wrist);
+    const hip = at(side.ids.hip);
+    if (!shoulder || !elbow || !wrist || !hip) {
       continue;
     }
     const visibility =
       (visibilityOf(shoulder) + visibilityOf(elbow) + visibilityOf(wrist) + visibilityOf(hip)) / 4;
     if (!best || visibility > best.visibility) {
-      best = { name: side.name, shoulder, elbow, wrist, hip, ankle: landmarks[side.ids.ankle], visibility };
+      best = { name: side.name, shoulder, elbow, wrist, hip, ankle: at(side.ids.ankle), visibility };
     }
   }
 
@@ -225,7 +254,7 @@ export function analyzePose(landmarks: PoseLandmark[] | undefined | null, config
     visibilityOf(best.wrist),
     visibilityOf(best.hip),
   );
-  if (best.visibility < config.minVisibility || individualMin < config.minVisibility * 0.75) {
+  if (best.visibility < config.minVisibility || individualMin < config.minVisibility * 0.7) {
     return emptyAnalysis('NO_POSE', base);
   }
   if (!Number.isFinite(base.elbowAngle)) return emptyAnalysis('NO_POSE', base);
@@ -241,9 +270,9 @@ export function analyzePose(landmarks: PoseLandmark[] | undefined | null, config
 
   if (
     minX < config.edgeMargin ||
-    maxX > 1 - config.edgeMargin ||
+    maxX > frameW - config.edgeMargin ||
     minY < config.edgeMargin ||
-    maxY > 1 - config.edgeMargin ||
+    maxY > frameH - config.edgeMargin ||
     torsoLen > config.maxTorsoLen
   ) {
     return emptyAnalysis('TOO_CLOSE', base);
@@ -290,6 +319,8 @@ export class PushupEngine {
   private bottomStartAt: number | null = null;
   private bottomAt: number | null = null;
   private invalidSince: number | null = null;
+  private noPoseSince: number | null = null;
+  private lastValidAt: number | null = null;
   private lastTimestamp: number | null = null;
   private flash: { cue: CueCode; until: number } | null = null;
 
@@ -314,8 +345,18 @@ export class PushupEngine {
     this.bottomStartAt = null;
     this.bottomAt = null;
     this.invalidSince = null;
+    this.noPoseSince = null;
+    this.lastValidAt = null;
     this.lastTimestamp = null;
     this.flash = null;
+  }
+
+  private cueFor(ts: number): Cue {
+    if (this.flash) {
+      if (ts <= this.flash.until) return { code: this.flash.cue, ...CUE_TEXT[this.flash.cue] };
+      this.flash = null;
+    }
+    return { code: this.state, ...CUE_TEXT[this.state] };
   }
 
   private resetCycle(next: InternalState = 'WAITING_TOP'): void {
@@ -336,20 +377,35 @@ export class PushupEngine {
     }
     this.lastTimestamp = ts;
 
-    const analysis = analyzePose(frame.landmarks, cfg);
+    const analysis = analyzePose(frame.landmarks, cfg, frame.aspectRatio);
 
     if (analysis.status !== 'OK') {
-      if (this.invalidSince === null) {
-        this.invalidSince = ts;
-      } else if (ts - this.invalidSince > cfg.invalidGraceMs && this.state !== 'WAITING_TOP') {
+      if (this.invalidSince === null) this.invalidSince = ts;
+      if (analysis.status === 'NO_POSE') {
+        if (this.noPoseSince === null) this.noPoseSince = ts;
+      } else {
+        this.noPoseSince = null;
+      }
+      // A continuously lost pose drops the rep quickly. Any framing or body
+      // problem gets a longer grace window, even when a single lost frame
+      // slips in, so one short glitch does not erase a rep in progress.
+      const lostTooLong = this.noPoseSince !== null && ts - this.noPoseSince > cfg.noPoseGraceMs;
+      const badTooLong = ts - this.invalidSince > cfg.badFrameGraceMs;
+      if ((lostTooLong || badTooLong) && this.state !== 'WAITING_TOP') {
         this.resetCycle('WAITING_TOP');
       }
+      // Do not flash a corrective cue for a single noisy frame: keep the
+      // movement cue until the problem has persisted for a moment.
+      const persistent = this.lastValidAt === null || ts - this.invalidSince >= cfg.statusCueDelayMs;
+      const cue: Cue = persistent
+        ? { code: analysis.status, ...CUE_TEXT[analysis.status] }
+        : this.cueFor(ts);
       return {
         state: analysis.status,
         poseValid: false,
         reps: this.reps,
         repCounted: false,
-        cue: { code: analysis.status, ...CUE_TEXT[analysis.status] },
+        cue,
         analysis,
         lastRep: this.lastRep,
         elbowAngle: analysis.elbowAngle,
@@ -359,10 +415,16 @@ export class PushupEngine {
     // If the pose only reappears after the grace window, the movement was
     // interrupted and must restart from the top. Checked here as well because
     // the last invalid frame can be exactly on the grace boundary.
-    if (this.invalidSince !== null && ts - this.invalidSince > cfg.invalidGraceMs && this.state !== 'WAITING_TOP') {
-      this.resetCycle('WAITING_TOP');
+    if (this.invalidSince !== null) {
+      const lostTooLong = this.noPoseSince !== null && ts - this.noPoseSince > cfg.noPoseGraceMs;
+      const badTooLong = ts - this.invalidSince > cfg.badFrameGraceMs;
+      if ((lostTooLong || badTooLong) && this.state !== 'WAITING_TOP') {
+        this.resetCycle('WAITING_TOP');
+      }
+      this.invalidSince = null;
+      this.noPoseSince = null;
     }
-    this.invalidSince = null;
+    this.lastValidAt = ts;
 
     // A long stalled partial movement expires.
     if (
@@ -468,13 +530,7 @@ export class PushupEngine {
       }
     }
 
-    let cue: Cue;
-    if (this.flash && ts <= this.flash.until) {
-      cue = { code: this.flash.cue, ...CUE_TEXT[this.flash.cue] };
-    } else {
-      this.flash = null;
-      cue = { code: this.state, ...CUE_TEXT[this.state] };
-    }
+    const cue = this.cueFor(ts);
 
     return {
       state: this.state,
